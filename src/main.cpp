@@ -1,3 +1,4 @@
+#include "spectrum/sna_saver.h"
 #include <Arduino.h>
 #include <M5Cardputer.h>
 #include <SD.h>
@@ -276,6 +277,7 @@ void initSDCard() {
   // Инициализация SD-карты (25 MHz)
   if (!SD.begin(SD_SPI_CS_PIN, SPI, 25000000)) {
     Serial.println("❌ SD CARD INITIALIZATION FAILED!");
+  SNASaver::init();
     Serial.println("   - Check if SD card is inserted");
     Serial.println("   - Check SPI connections");
     sdCardAvailable = false;
@@ -399,6 +401,7 @@ void renderScreen();  // Нужно для TAP loader callback
 // ═══════════════════════════════════════════
 
 bool loadSNAFile(String filename) {
+  SNASaver::setCurrentGame(filename);
   Serial.println("\n═══════════════════════════════════════════");
   Serial.printf("📂 LOADING .SNA FILE: %s\n", filename.c_str());
   Serial.println("═══════════════════════════════════════════");
@@ -550,6 +553,7 @@ bool loadSNAFile(String filename) {
 // ═══════════════════════════════════════════
 
 bool loadTAPFile(String filename) {
+  SNASaver::setCurrentGame(filename);
   Serial.println("\n═══════════════════════════════════════════");
   Serial.printf("📼 LOADING .TAP FILE: %s\n", filename.c_str());
   Serial.println("═══════════════════════════════════════════");
@@ -577,6 +581,7 @@ bool loadTAPFile(String filename) {
 // ═══════════════════════════════════════════
 
 bool loadZ80File(String filename) {
+  SNASaver::setCurrentGame(filename);
   Serial.println("\n═══════════════════════════════════════════");
   Serial.printf("💾 LOADING .Z80 FILE: %s\n", filename.c_str());
   Serial.println("═══════════════════════════════════════════");
@@ -672,6 +677,100 @@ void drawSplashScreen() {
 // MENU FUNCTIONS
 // ═══════════════════════════════════════════
 
+
+static int promptSaveSlotOverlay(const char* title) {
+    int selectedSlot = 1;
+    bool needsRedraw = true;
+    unsigned long lastNavTime = 0;
+
+    while (true) {
+        M5Cardputer.update();
+        auto st = M5Cardputer.Keyboard.keysState();
+        if (!st.enter && st.word.empty()) break;
+        delay(10);
+    }
+
+    while (true) {
+        if (needsRedraw) {
+            M5Cardputer.Display.fillRect(28, 20, 184, 98, TFT_BLACK);
+            M5Cardputer.Display.drawRect(28, 20, 184, 98, TFT_WHITE);
+            M5Cardputer.Display.setTextColor(TFT_YELLOW, TFT_BLACK);
+            M5Cardputer.Display.setTextSize(1);
+            M5Cardputer.Display.setCursor(36, 27);
+            M5Cardputer.Display.print(title);
+
+            for (int i = 1; i <= 4; i++) {
+                int y = 31 + (i * 14);
+                bool exists = SNASaver::quickSaveExists(i);
+                if (i == selectedSlot) {
+                    M5Cardputer.Display.fillRect(34, y - 2, 172, 12, TFT_DARKGREY);
+                    M5Cardputer.Display.setTextColor(TFT_YELLOW, TFT_DARKGREY);
+                    M5Cardputer.Display.setCursor(38, y);
+                    M5Cardputer.Display.printf("> [%d] Slot %d (%s)", i, i, exists ? "SAVED" : "Empty");
+                } else {
+                    M5Cardputer.Display.setTextColor(exists ? TFT_GREEN : TFT_LIGHTGREY, TFT_BLACK);
+                    M5Cardputer.Display.setCursor(38, y);
+                    M5Cardputer.Display.printf("  [%d] Slot %d (%s)", i, i, exists ? "SAVED" : "Empty");
+                }
+            }
+
+            M5Cardputer.Display.setTextColor(TFT_DARKGREY, TFT_BLACK);
+            M5Cardputer.Display.setCursor(34, 105);
+            M5Cardputer.Display.print(";/. + Enter or 1-4 | ESC");
+            needsRedraw = false;
+        }
+
+        M5Cardputer.update();
+        auto st = M5Cardputer.Keyboard.keysState();
+
+        for (uint8_t hid : st.hid_keys) {
+            if (hid == 0x35) return 0;
+        }
+        if (st.enter) return selectedSlot;
+
+        if (!st.word.empty() && (millis() - lastNavTime > 180)) {
+            char c = st.word[0];
+            if (c == ';') {
+                selectedSlot = (selectedSlot <= 1) ? 4 : selectedSlot - 1;
+                needsRedraw = true;
+                lastNavTime = millis();
+            } else if (c == '.') {
+                selectedSlot = (selectedSlot >= 4) ? 1 : selectedSlot + 1;
+                needsRedraw = true;
+                lastNavTime = millis();
+            } else if (c >= '1' && c <= '4') {
+                return c - '0';
+            }
+        }
+
+        if (joystick2Available && (millis() - lastNavTime > 180)) {
+            Joystick2Data joy = readJoystick2();
+            if (joy.y < 100) {
+                selectedSlot = (selectedSlot >= 4) ? 1 : selectedSlot + 1;
+                needsRedraw = true;
+                lastNavTime = millis();
+            } else if (joy.y > 155) {
+                selectedSlot = (selectedSlot <= 1) ? 4 : selectedSlot - 1;
+                needsRedraw = true;
+                lastNavTime = millis();
+            } else if (joy.button == 1) {
+                return selectedSlot;
+            }
+        }
+        delay(15);
+    }
+}
+
+static void showSaveToast(const String& msg, uint16_t color = TFT_GREEN) {
+    M5Cardputer.Display.fillRect(18, 50, 204, 30, TFT_BLACK);
+    M5Cardputer.Display.drawRect(18, 50, 204, 30, color);
+    M5Cardputer.Display.setTextColor(color, TFT_BLACK);
+    M5Cardputer.Display.setTextSize(1);
+    M5Cardputer.Display.setCursor(26, 61);
+    M5Cardputer.Display.print(msg);
+    delay(1100);
+}
+
 void drawMainMenu() {
   M5Cardputer.Display.fillScreen(BLACK);
   
@@ -691,14 +790,8 @@ void drawMainMenu() {
   
   // ═══ V3.134: УБРАЛИ "BACK" (4 пункта) - ESC для возврата! ═══
   // Массив ТОЛЬКО текстов (БЕЗ номеров!)
-  String menuTexts[4] = {
-    "Basic",
-    "Load Game",
-    "Reset Emulator",
-    "Information"
-  };
-  
-  for (int i = 0; i < 4; i++) {
+  String menuTexts[7] = {"Basic", "Load Game", "Quick Save (1-4)", "Quick Load (1-4)", "Save Timestamp .SNA", "Reset Emulator", "Information"};
+  for (int i = 0; i < 7; i++) {
     String number = String(i + 1) + ". ";  // "1. ", "2. ", etc.
     String text = menuTexts[i];
     
@@ -2484,7 +2577,7 @@ void handleKeyboard() {
           // Джойстик физически ВВЕРХ → пункт ВНИЗ
           if (showMenu) {
             selectedMenuItem++;
-            if (selectedMenuItem > 3) selectedMenuItem = 0;  // V3.134: 4 пункта (0-3)
+            if (selectedMenuItem > 6) selectedMenuItem = 0;  // V3.134: 4 пункта (0-3)
             drawMainMenu();
             Serial.printf("🕹️  MENU: JOY UP → Item %d\n", selectedMenuItem);
           } else if (showLoadGameMenu) {
@@ -2499,7 +2592,7 @@ void handleKeyboard() {
           // Джойстик физически ВНИЗ → пункт ВВЕРХ
           if (showMenu) {
             selectedMenuItem--;
-            if (selectedMenuItem < 0) selectedMenuItem = 3;  // V3.134: 4 пункта (0-3)
+            if (selectedMenuItem < 0) selectedMenuItem = 6;  // V3.134: 4 пункта (0-3)
             drawMainMenu();
             Serial.printf("🕹️  MENU: JOY DOWN → Item %d\n", selectedMenuItem);
           } else if (showLoadGameMenu) {
@@ -2539,7 +2632,7 @@ void handleKeyboard() {
         // ; = Вверх
         if (showMenu) {
           selectedMenuItem--;
-          if (selectedMenuItem < 0) selectedMenuItem = 3;  // V3.134: 4 пункта (0-3)
+          if (selectedMenuItem < 0) selectedMenuItem = 6;  // V3.134: 4 пункта (0-3)
           drawMainMenu();
           Serial.printf("⌨️  MENU: UP → Item %d\n", selectedMenuItem);
         } else if (showLoadGameMenu) {
@@ -2555,7 +2648,7 @@ void handleKeyboard() {
         // . = Вниз
         if (showMenu) {
           selectedMenuItem++;
-          if (selectedMenuItem > 3) selectedMenuItem = 0;  // V3.134: 4 пункта (0-3)
+          if (selectedMenuItem > 6) selectedMenuItem = 0;  // V3.134: 4 пункта (0-3)
           drawMainMenu();
           Serial.printf("⌨️  MENU: DOWN → Item %d\n", selectedMenuItem);
         } else if (showLoadGameMenu) {
@@ -2590,9 +2683,8 @@ void handleKeyboard() {
     if (!status.word.empty() && (millis() - lastDigitKeyTime > 300)) {  // Debounce 300ms
       char key = status.word[0];
       
-      if (key >= '1' && key <= '4') {  // V3.134: 4 пункта (1-4)
-        lastDigitKeyTime = millis();  // Обновляем время последнего нажатия
-        
+      if (key >= '1' && key <= '7') {
+        lastDigitKeyTime = millis();
         if (showMenu) {
           selectedMenuItem = key - '1';  // '1'->0, '2'->1, '3'->2, '4'->3
           goto executeMenuItem;
@@ -2632,6 +2724,34 @@ void handleKeyboard() {
       return;
       
     } else if (selectedMenuItem == 2) {
+      int slot = promptSaveSlotOverlay("QUICK SAVE (1-4):");
+      if (slot >= 1 && slot <= 4) {
+        bool ok = SNASaver::quickSave(slot, spectrum);
+        showSaveToast(ok ? ("Saved Slot " + String(slot)) : "Quick Save Failed!", ok ? TFT_GREEN : TFT_RED);
+      }
+      drawMainMenu();
+      return;
+    } else if (selectedMenuItem == 3) {
+      int slot = promptSaveSlotOverlay("QUICK LOAD (1-4):");
+      if (slot >= 1 && slot <= 4) {
+        bool ok = SNASaver::quickSaveExists(slot) && loadSNAFile(SNASaver::getQuickSaveRelPath(slot));
+        if (ok) {
+          showSaveToast("Loaded Slot " + String(slot), TFT_CYAN);
+          showMenu = false; emulatorPaused = false;
+          M5Cardputer.Display.fillScreen(BLACK);
+          return;
+        }
+        showSaveToast("Slot " + String(slot) + " Empty/Err!", TFT_RED);
+      }
+      drawMainMenu();
+      return;
+    } else if (selectedMenuItem == 4) {
+      String savedName;
+      bool ok = SNASaver::saveTimestamped(spectrum, savedName);
+      showSaveToast(ok ? ("Saved: " + savedName) : "Save Failed!", ok ? TFT_GREEN : TFT_RED);
+      drawMainMenu();
+      return;
+    } else if (selectedMenuItem == 5) {
       // 3. Reset Emulator
       Serial.println("📌 MENU: Reset Emulator");
       M5Cardputer.Display.fillScreen(BLACK);
@@ -2655,7 +2775,7 @@ void handleKeyboard() {
       Serial.println("✅ Emulator reset complete → MENU OPENED");
       return;
       
-    } else if (selectedMenuItem == 3) {
+    } else if (selectedMenuItem == 6) {
       // 4. Information
       Serial.println("📌 MENU: Information selected");
       showMenu = false;
