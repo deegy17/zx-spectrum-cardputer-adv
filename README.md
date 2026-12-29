@@ -1,3 +1,7 @@
+# A fork of [zx-spectrum-cardputer-external](https://github.com/AndyAiCardputer/zx-spectrum-cardputer-adv)
+ to be able to save SNAs of the Memory whilst playing. 
+
+
 # ZX Spectrum Emulator - Cardputer-Adv
 
 ZX Spectrum 48K emulator for M5Stack Cardputer-Adv with built-in display (240x135).
