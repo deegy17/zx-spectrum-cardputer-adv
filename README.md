@@ -1,4 +1,4 @@
-# A fork of [zx-spectrum-cardputer-external](https://github.com/AndyAiCardputer/zx-spectrum-cardputer-adv)
+# A fork of [zx-spectrum-cardputer-adv](https://github.com/AndyAiCardputer/zx-spectrum-cardputer-adv)
  to be able to save SNAs of the Memory whilst playing. 
 
 
